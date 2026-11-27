@@ -57,9 +57,9 @@ weeText {
 }
 
 .row-container {
-    display: flex; /* Magic command to make it a row */
-    align-items: center; /* Keeps everything vertically centered */
-    gap: 10px; /* Adds space between the elements */
+    display: flex; 
+    align-items: center; 
+    gap: 10px; 
 }
 
 .button1 {

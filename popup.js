@@ -83,71 +83,136 @@ async function handleFormSubmit(event, form, tab) {
    Injected autofill function (runs in page context)
 --------------------------------------------- */
 function autofillPage(vals) {
+    function escapeHtml(str) {
+        return String(str)
+            .replaceAll("&", "&amp;")
+            .replaceAll("<", "&lt;")
+            .replaceAll(">", "&gt;")
+            .replaceAll('"', "&quot;")
+            .replaceAll("'", "&#39;");
+    }
+
+    function updateSummernoteByTextareaId(textareaId, value, { asHtml = false } = {}) {
+        const textarea = document.getElementById(textareaId);
+        if (!textarea) {
+            console.warn(`Textarea not found: #${textareaId}`);
+            return false;
+        }
+
+        const editorWrapper = textarea.nextElementSibling?.classList.contains("note-editor")
+            ? textarea.nextElementSibling
+            : textarea.parentElement?.querySelector(".note-editor");
+
+        const editable = editorWrapper?.querySelector(".note-editing-area .note-editable");
+        if (!editable) {
+            console.warn(`Summernote .note-editable not found next to #${textareaId}`);
+            return false;
+        }
+
+        const editingArea = editable.closest(".note-editing-area");
+        const formattedHtml = asHtml ? value : `<p>${escapeHtml(value)}</p>`;
+
+        textarea.value = formattedHtml;
+        editable.focus();
+        editable.innerHTML = formattedHtml;
+
+        const placeholder = editingArea?.querySelector(".note-placeholder");
+        if (placeholder) {
+            placeholder.style.display = editable.textContent.trim() ? "none" : "block";
+        }
+
+        const codable = editingArea?.querySelector(".note-codable");
+        if (codable) {
+            codable.value = formattedHtml;
+        }
+
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+        textarea.dispatchEvent(new Event("change", { bubbles: true }));
+        editable.dispatchEvent(new Event("input", { bubbles: true }));
+        editable.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+    }
+
+    function notifyChange(el) {
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+
+    const tagHandlers = {
+        INPUT(el, value) {
+            el.value = value;
+            notifyChange(el);
+        },
+        TEXTAREA(el, value) {
+            el.value = value;
+            notifyChange(el);
+        },
+        SELECT(el, value, id) {
+            const matched =
+                Array.from(el.options).find((opt) => opt.value === value) ||
+                Array.from(el.options).find((opt) => opt.text.trim() === value.trim());
+
+            if (!matched) {
+                console.warn(`No match for select ${id}:`, value);
+                return;
+            }
+
+            el.value = matched.value;
+            matched.selected = true;
+            notifyChange(el);
+        },
+        IFRAME(el, value, id) {
+            try {
+                const doc = el.contentDocument || el.contentWindow?.document;
+                if (!doc?.body) {
+                    console.warn(`Iframe ${id} has no body`);
+                    return;
+                }
+                doc.body.innerHTML = value;
+                notifyChange(doc.body);
+            } catch (err) {
+                console.error(`Error writing to iframe ${id}:`, err);
+            }
+        },
+    };
+
     try {
         const mapping = {
-            pName: "text_01",
-            pTeam: "team_index_key",
-            pPosition: "select_01",
-            pNumber: "select_02",
-            OffenceN: "select_03",
-            pGame: "select_04",
-            tElapsed: "text_05",
-            score: "text_06",
-            refProx: "text_07",
-            conditions: "text_08",
-            temperOfGame: "mce1_ifr",
-            playerCautioned: "select_05",
-            flaggedByAR: "select_06",
-            dissent: "select_07",
-            report: "mce2_ifr",
+            pName: { id: "text_01" },
+            pTeam: { id: "team_index_key" },
+            pPosition: { id: "select_01" },
+            pNumber: { id: "select_02" },
+            OffenceN: { id: "select_03" },
+            pGame: { id: "select_04" },
+            tElapsed: { id: "text_05" },
+            score: { id: "text_06" },
+            refProx: { id: "text_07" },
+            conditions: { id: "text_08" },
+            temperOfGame: { summernoteTextareaId: "textarea01" },
+            playerCautioned: { id: "select_05" },
+            flaggedByAR: { id: "select_06" },
+            dissent: { id: "select_07" },
+            report: { summernoteTextareaId: "textarea02" },
         };
 
-        for (const [popupKey, pageId] of Object.entries(mapping)) {
+        for (const [popupKey, target] of Object.entries(mapping)) {
             const value = vals[popupKey];
             if (!value) continue;
 
-            const el = document.getElementById(pageId);
-            if (!el) {
-                console.warn(`Element not found: ${pageId}`);
+            if (target.summernoteTextareaId) {
+                updateSummernoteByTextareaId(target.summernoteTextareaId, value);
                 continue;
             }
 
-            switch (el.tagName) {
-                case "INPUT":
-                case "TEXTAREA":
-                    el.value = value;
-                    el.dispatchEvent(new Event("input", { bubbles: true }));
-                    el.dispatchEvent(new Event("change", { bubbles: true }));
-                    break;
+            const el = document.getElementById(target.id);
+            if (!el) {
+                console.warn(`Element not found: ${target.id}`);
+                continue;
+            }
 
-                case "SELECT":
-                    const matched =
-                        Array.from(el.options).find((opt) => opt.value === value) ||
-                        Array.from(el.options).find(
-                            (opt) => opt.text.trim() === value.trim()
-                        );
-                    if (matched) {
-                        el.value = matched.value;
-                        matched.selected = true;
-                        el.dispatchEvent(new Event("input", { bubbles: true }));
-                        el.dispatchEvent(new Event("change", { bubbles: true }));
-                    } else {
-                        console.warn(`No match for select ${pageId}:`, value);
-                    }
-                    break;
-
-                case "IFRAME":
-                    try {
-                        const doc = el.contentDocument || el.contentWindow.document;
-                        if (doc?.body) {
-                            doc.body.innerHTML = value;
-                        } else {
-                            console.warn(`Iframe ${pageId} has no body`);
-                        }
-                    } catch (err) {
-                        console.error(`Error writing to iframe ${pageId}:`, err);
-                    }
-                    break;
+            const handler = tagHandlers[el.tagName];
+            if (handler) {
+                handler(el, value, target.id);
             }
         }
     } catch (err) {
